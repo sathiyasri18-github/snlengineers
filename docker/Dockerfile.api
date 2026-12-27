@@ -1,0 +1,32 @@
+# Build stage
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Copy csproj files first for better layer caching
+COPY src/TNCOA.Core/SnlEngineering.Core.csproj src/TNCOA.Core/
+COPY src/TNCOA.Infrastructure/SnlEngineering.Infrastructure.csproj src/TNCOA.Infrastructure/
+COPY src/TNCOA.Api/SnlEngineering.Api.csproj src/TNCOA.Api/
+RUN dotnet restore src/TNCOA.Api/SnlEngineering.Api.csproj
+
+# Copy source and publish
+COPY src/TNCOA.Core/ src/TNCOA.Core/
+COPY src/TNCOA.Infrastructure/ src/TNCOA.Infrastructure/
+COPY src/TNCOA.Api/ src/TNCOA.Api/
+RUN dotnet publish src/TNCOA.Api/SnlEngineering.Api.csproj -c Release -o /app/publish --no-restore
+
+# Runtime stage
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /app/publish .
+RUN mkdir -p /app/wwwroot/uploads
+
+ENV ASPNETCORE_ENVIRONMENT=Production
+ENV Kestrel__Endpoints__Http__Url=http://0.0.0.0:8080
+
+EXPOSE 8080
+
+ENTRYPOINT ["dotnet", "SnlEngineering.Api.dll"]

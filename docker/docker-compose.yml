@@ -1,0 +1,137 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: snl-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-YourStrong@Passw0rd2026!}"
+    ports:
+      - "127.0.0.1:${SQL_PORT:-1433}:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "${MSSQL_SA_PASSWORD:-YourStrong@Passw0rd2026!}" -C -Q "SELECT 1" || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    networks:
+      - snl-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: snl-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - snl-network
+
+  api:
+    image: snl-api:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    container_name: snl-api
+    restart: unless-stopped
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      Kestrel__Endpoints__Http__Url: "http://0.0.0.0:8080"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=${MSSQL_DB:-SnlEngineering};User Id=sa;Password=${MSSQL_SA_PASSWORD:-YourStrong@Passw0rd2026!};TrustServerCertificate=True;Encrypt=True;"
+      Redis__Enabled: "true"
+      Redis__Configuration: "redis:6379"
+      Jwt__Key: "${JWT_KEY:-SnlEngineering-Super-Secret-Key-Change-In-Production-2026!}"
+      Jwt__Issuer: "SnlEngineering.Api"
+      Jwt__Audience: "SnlEngineering.Admin"
+      FileStorage__UploadPath: "wwwroot/uploads"
+      FileStorage__PublicBaseUrl: "${API_PUBLIC_URL:-https://api.snlengineers.com}"
+    ports:
+      - "127.0.0.1:${API_PORT:-5224}:8080"
+    volumes:
+      - api_uploads:/app/wwwroot/uploads
+    networks:
+      - snl-network
+
+  web:
+    image: snl-web:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    container_name: snl-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ASPNETCORE_URLS: "http://0.0.0.0:8080"
+      ApiBaseUrl: "http://api:8080/"
+      MediaBaseUrl: "${API_PUBLIC_URL:-https://api.snlengineers.com}"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5014}:8080"
+    networks:
+      - snl-network
+
+  admin:
+    image: snl-admin:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.admin
+    container_name: snl-admin
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-4200}:80"
+    networks:
+      - snl-network
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: snl-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - web
+      - api
+      - admin
+    environment:
+      WEB_DOMAIN: "${WEB_DOMAIN:-snlengineers.com}"
+      API_DOMAIN: "${API_DOMAIN:-api.snlengineers.com}"
+      ADMIN_DOMAIN: "${ADMIN_DOMAIN:-admin.snlengineers.com}"
+      ACME_EMAIL: "${ACME_EMAIL:-admin@snlengineers.com}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - snl-network
+
+volumes:
+  sqlserver_data:
+  redis_data:
+  api_uploads:
+  caddy_data:
+  caddy_config:
+
+networks:
+  snl-network:
+    driver: bridge

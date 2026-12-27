@@ -446,3 +446,4 @@ dist/
 /src/TNCOA.Web/bin
 /publish
 /admin/snlengineering-admin/.vscode
+/offline-package/*.tar

@@ -1,0 +1,27 @@
+# Build stage
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+COPY src/TNCOA.Core/SnlEngineering.Core.csproj src/TNCOA.Core/
+COPY src/TNCOA.Web/SnlEngineering.Web.csproj src/TNCOA.Web/
+RUN dotnet restore src/TNCOA.Web/SnlEngineering.Web.csproj
+
+COPY src/TNCOA.Core/ src/TNCOA.Core/
+COPY src/TNCOA.Web/ src/TNCOA.Web/
+RUN dotnet publish src/TNCOA.Web/SnlEngineering.Web.csproj -c Release -o /app/publish --no-restore
+
+# Runtime stage
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /app/publish .
+
+ENV ASPNETCORE_ENVIRONMENT=Production
+ENV ASPNETCORE_URLS=http://0.0.0.0:8080
+
+EXPOSE 8080
+
+ENTRYPOINT ["dotnet", "SnlEngineering.Web.dll"]
